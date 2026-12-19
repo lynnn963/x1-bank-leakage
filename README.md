@@ -6,8 +6,9 @@ importance, PDP + ICE) to show that `duration` leaks the target: it is only know
 after the call. Everything is tracked in MLflow and served later by a FastAPI `/explain`
 endpoint. It all runs on a laptop CPU with Docker Compose.
 
-> Current status: data, split, MLflow server, and models A/B trained and registered.
-> Explanations (permutation importance, PDP/ICE) and the API are next.
+> Current status: data, split, MLflow server, models A/B registered, global explanations
+> (permutation importance, PDP/ICE), A-vs-B comparison and month/time analysis done.
+> The FastAPI service is next.
 
 ## Dataset
 
@@ -25,9 +26,13 @@ data/              bank_full.csv, train.csv, test.csv (git-ignored, regenerated 
 src/config.py      seed, paths, features, hyperparameters, MLflow URI/experiment/model name/aliases
 src/download_data.py
 src/split.py
+src/features.py    prepare_X(): the ONLY place that casts model inputs
 src/train.py       trains + logs + registers model A (with duration) and B (without)
 src/verify_models.py  reloads the models by alias and checks the test AUC
 src/mlflow_utils.py   helpers: alias -> model version -> run_id
+src/explain_utils.py  ICE helpers (ice_curves, ice_for_instance) and PDP grids, reused by the API
+src/explain_global.py permutation importance + PDP/ICE + A-vs-B comparison, logged to the model runs
+src/month_analysis.py per-month calls/rate and the random-vs-time split check
 api/               future FastAPI service
 report/figures/    figures for the report
 docker-compose.yml MLflow tracking server (+ future api service)
@@ -166,15 +171,52 @@ Load a model anywhere:
 
 ```python
 import mlflow
+from features import prepare_X        # run from src\ or put src\ on the path
 mlflow.set_tracking_uri("http://localhost:5000")
 model = mlflow.sklearn.load_model("models:/bank_term_deposit@champion")
-proba = model.predict_proba(X)[:, 1]   # X = raw columns, as in data\test.csv
+X = prepare_X(df, list(model.feature_names_in_))   # df = raw columns, as in data\test.csv
+proba = model.predict_proba(X)[:, 1]
 ```
 
 Notes:
 
 - **Saving format:** MLflow 3.x saves sklearn models with **skops**, not pickle. The few sklearn types skops doesn't trust by default are listed in `SKOPS_TRUSTED_TYPES` in `train.py` and stored in the model's MLmodel file, so loading needs no extra arguments. `skops` is pinned in `requirements.txt`.
-- **Input contract:** categorical columns must have a **string** dtype, with missing values as NaN/None. A categorical column that is entirely missing in a small input (for example one API row with `null`) arrives as float64 and can't be encoded. Cast first: `X = X.astype({c: "str" for c in CATEGORICAL_FEATURES if c in X})`.
+- **Input contract: always call `prepare_X(df)`** (`src\features.py`). Training, `verify_models.py`, the explanation scripts and the future API all use it, and no other code casts model inputs. It casts:
+  - categorical columns to the pandas string dtype. **Missing stays missing:** NaN and `None` become NaN (`isna()` is True), never the text `"nan"`. A categorical column that is entirely missing (for example one API row with `null`) would otherwise arrive as float64 and fail to encode.
+  - numeric columns to float64. int64 can't hold NaN, and sklearn's partial dependence refuses integer columns. The model converts to float64 internally anyway, so predictions are unchanged: this was checked bit for bit, and the models were re-registered so their signature says `double`.
+
+## Global explanations: permutation importance, PDP + ICE, comparison
+
+With MLflow running and the venv activated:
+
+```powershell
+python src\explain_global.py
+```
+
+It takes about 2 minutes on a laptop CPU. Both models are loaded **by alias** (`@leaky` = A, `@champion` = B), so the explanations belong to the registered versions. Every output is logged to **the run of the model version it explains** and copied to `report\figures\`. Re-running overwrites the same artifact paths.
+
+- **Permutation importance** (`explanations/permutation_importance/`): computed on the **test set** with `scoring="roc_auc"`, `n_repeats=20` and seed 42, shuffling the raw columns through the full pipeline. Outputs are `{A,B}_permutation_importance.csv` (feature, importance_mean, importance_std, rank) and a boxplot of the 20 repetitions per feature (`.png`).
+- **PDP + ICE** (`explanations/pdp_ice/`), one PNG per feature:
+  - model A: `duration`, `pdays`, `month` and the next 3 features of A's ranking.
+  - model B: `pdays`, `month` and B's top 4.
+  - Numeric features use sklearn `PartialDependenceDisplay` (`kind="both"`, 300 ICE rows, seed 42), shown raw and centered side by side.
+  - Grids: `duration` runs from 0 to its 99th percentile. `pdays` is -1 plus the real contact gaps (1st–99th percentile of `pdays > 0`); a plain percentile grid would be degenerate because 82 % of rows are -1. Other numeric features use their 1st–99th percentile range.
+  - sklearn refuses ICE for categorical features, so categoricals use `explain_utils.ice_curves`: PDP bars per category over all test rows, plus ICE lines for 300 rows with their mean. "missing" is shown as its own category.
+  - `{A,B}_pdp_ice_summary.csv` gives the PD and the ICE spread (p10/p90/std over all test rows) at key points.
+- **Comparison** (in B's run, `explanations/comparison/`): `comparison_A_vs_B.csv` / `.md` (AUC [CI] and the top-10 permutation ranking, mean ± std) and `comparison_permutation_importance.png` (A and B side by side on a shared x axis).
+- `src\explain_utils.py` has `ice_for_instance(model, row_df, feature, grid)`, which returns the grid and P(y=1) along it for one instance. The `/explain` endpoint will reuse it.
+
+> sklearn note: `PartialDependenceDisplay.from_estimator(custom_values=...)` must be keyed by column **position**. With a feature-name key the custom grid is silently ignored, and sklearn falls back to its default 5–95 % grid. The script uses positions and checks that the plotted grid is the requested one.
+
+## Month analysis and time-ordered check (report question 3)
+
+```powershell
+python src\month_analysis.py
+```
+
+- Number of calls and subscription rate per month on the full dataset: `month_calls_and_rate.csv` / `.png`.
+- Rows are in time order (`row_id`). B's pipeline is trained on the first 80 % and tested on the last 20 %, and the AUC is compared with the random stratified split. The same is done for B without `month` and `day_of_week`. Outputs: `time_split_check.csv` / `.png`.
+- Logged as the unregistered MLflow run **`time_split_check`** (artifacts under `month_analysis/`).
 
 ## Re-run everything from scratch
 
@@ -188,4 +230,8 @@ python src\split.py
 docker compose up -d mlflow
 python src\train.py
 python src\verify_models.py
+python src\explain_global.py
+python src\month_analysis.py
 ```
+
+Each run of `train.py` creates new model versions, and `month_analysis.py` creates a new `time_split_check` run. Run `explain_global.py` after `train.py`, so the explanations are attached to the newest versions.

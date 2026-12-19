@@ -29,6 +29,7 @@ from config import (
     NUMERIC_FEATURES, RANDOM_STATE, REGISTERED_MODEL_NAME, SPLIT_DESCRIPTION, TARGET,
     TEST_CSV, TRAIN_CSV,
 )
+from features import prepare_X
 from mlflow_utils import get_client
 
 # Types in our own pipeline that skops does not trust by default. Reviewed: we build
@@ -51,10 +52,9 @@ def make_pipeline(feature_list: list[str]) -> Pipeline:
     Categorical columns: OrdinalEncoder. NaN stays NaN and unseen categories become
     NaN; HistGradientBoosting handles NaN natively. Numeric columns: passthrough.
 
-    Input contract: categorical columns must have a string dtype (as read by
-    pd.read_csv). A column that is ALL missing in a small input (e.g. one API row with
-    null) is float64 and fails to encode, so callers cast categoricals first:
-    X.astype({c: "str" for c in CATEGORICAL_FEATURES if c in X}).
+    Input contract: always pass features.prepare_X(df) (categoricals as pandas string
+    dtype, missing = NaN). Without it, a categorical column that is ALL missing in a
+    small input (e.g. one API row with null) is float64 and fails to encode.
     """
     cat = [c for c in feature_list if c in CATEGORICAL_FEATURES]
     num = [c for c in feature_list if c in NUMERIC_FEATURES]
@@ -197,8 +197,8 @@ def main():
     mlflow.set_experiment(EXPERIMENT_NAME)
 
     train, test = pd.read_csv(TRAIN_CSV), pd.read_csv(TEST_CSV)
-    X_train, y_train = train[ALL_FEATURES], train[TARGET]
-    X_test, y_test = test[ALL_FEATURES], test[TARGET]
+    X_train, y_train = prepare_X(train, ALL_FEATURES), train[TARGET]
+    X_test, y_test = prepare_X(test, ALL_FEATURES), test[TARGET]
     features_b = [c for c in ALL_FEATURES if c != LEAK_FEATURE]
 
     results = [

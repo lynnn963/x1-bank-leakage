@@ -7,6 +7,7 @@ import pandas as pd
 from sklearn.metrics import roc_auc_score
 
 from config import ALIAS_CHAMPION, ALIAS_LEAKY, ALL_FEATURES, TARGET, TEST_CSV
+from features import prepare_X
 from mlflow_utils import get_client, get_model_version_for_alias, model_uri_for_alias
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -25,7 +26,7 @@ def main() -> int:
         model = mlflow.sklearn.load_model(uri)
         features = list(model.feature_names_in_)
         assert set(features) <= set(ALL_FEATURES)
-        auc = roc_auc_score(test[TARGET], model.predict_proba(test[features])[:, 1])
+        auc = roc_auc_score(test[TARGET], model.predict_proba(prepare_X(test, features))[:, 1])
         logged = client.get_run(mv.run_id).data.metrics["test_auc"]
         match = abs(auc - logged) < TOL
         ok &= match
