@@ -1,0 +1,8 @@
+data/
+.venv/
+mlruns/
+__pycache__/
+*.pyc
+.env
+mlflow_local.db
+mlartifacts/

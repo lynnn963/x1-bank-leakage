@@ -1,0 +1,12 @@
+# Python 3.13. Pinned for reproducibility.
+# mlflow MUST match the Docker image tag in docker-compose.yml (ghcr.io/mlflow/mlflow:v3.18.1).
+pandas==3.1.2
+numpy==2.5.5
+scikit-learn==1.10.0
+matplotlib==3.11.2
+ucimlrepo==0.0.7
+mlflow==3.18.1
+fastapi==0.166.0
+uvicorn==0.56.0
+pydantic==2.14.4
+requests==2.34.2
