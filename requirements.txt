@@ -6,6 +6,8 @@ scikit-learn==1.10.0
 matplotlib==3.11.2
 ucimlrepo==0.0.7
 mlflow==3.18.1
+# MLflow 3.x saves sklearn models with skops; pin it so the API container loads them identically
+skops==0.16.0
 fastapi==0.166.0
 uvicorn==0.56.0
 pydantic==2.14.4
