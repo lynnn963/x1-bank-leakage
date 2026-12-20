@@ -1,0 +1,14 @@
+# Build context is the repo root: send only what the api image needs
+.venv/
+.git/
+data/
+mlruns/
+mlartifacts/
+mlflow_local.db
+report/
+examples/
+tests/
+scripts/
+**/__pycache__/
+**/*.pyc
+.env

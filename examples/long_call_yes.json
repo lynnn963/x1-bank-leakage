@@ -1,0 +1,23 @@
+{
+  "description": "Long call (> 600 s), subscribed",
+  "row_id": 28098,
+  "y_true": 1,
+  "client": {
+    "age": 51,
+    "job": "admin.",
+    "marital": "single",
+    "education": "tertiary",
+    "default": "no",
+    "balance": 394,
+    "housing": "no",
+    "loan": "no",
+    "contact": "telephone",
+    "day_of_week": 28,
+    "month": "jan",
+    "duration": 968,
+    "campaign": 2,
+    "pdays": -1,
+    "previous": 0,
+    "poutcome": null
+  }
+}

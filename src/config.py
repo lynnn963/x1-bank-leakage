@@ -1,4 +1,5 @@
 """Central project configuration (paths, seed, target, MLflow)."""
+import os
 from pathlib import Path
 
 # Paths (OS-independent, relative to the project root)
@@ -51,7 +52,8 @@ HGB_PARAMS = {
 N_BOOTSTRAP = 1000  # resamples for the test-AUC 95% CI (seeded with RANDOM_STATE)
 
 # MLflow
-MLFLOW_TRACKING_URI = "http://localhost:5000"
+# Overridable by environment (the api container uses http://mlflow:5000)
+MLFLOW_TRACKING_URI = os.environ.get("MLFLOW_TRACKING_URI", "http://localhost:5000")
 EXPERIMENT_NAME = "x1-bank-leakage"
 REGISTERED_MODEL_NAME = "bank_term_deposit"
 ALIAS_LEAKY = "leaky"        # model A: all 16 features, includes duration

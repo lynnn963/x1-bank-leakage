@@ -3,12 +3,12 @@
 University MLOps project. We train gradient boosting on the UCI Bank Marketing data,
 with and without the `duration` feature, and use global explanations (permutation
 importance, PDP + ICE) to show that `duration` leaks the target: it is only known
-after the call. Everything is tracked in MLflow and served later by a FastAPI `/explain`
-endpoint. It all runs on a laptop CPU with Docker Compose.
+after the call. Everything is tracked in MLflow and served by a FastAPI service with an
+`/explain` endpoint. It all runs on a laptop CPU with Docker Compose.
 
 > Current status: data, split, MLflow server, models A/B registered, global explanations
-> (permutation importance, PDP/ICE), A-vs-B comparison and month/time analysis done.
-> The FastAPI service is next.
+> (permutation importance, PDP/ICE), A-vs-B comparison, month/time analysis, and the
+> inference service (`/predict`, `/explain`) in Docker, with tests and a demo script.
 
 ## Dataset
 
@@ -32,11 +32,19 @@ src/verify_models.py  reloads the models by alias and checks the test AUC
 src/mlflow_utils.py   helpers: alias -> model version -> run_id
 src/explain_utils.py  ICE helpers (ice_curves, ice_for_instance) and PDP grids, reused by the API
 src/explain_global.py permutation importance + PDP/ICE + A-vs-B comparison, logged to the model runs
-src/month_analysis.py per-month calls/rate and the random-vs-time split check
-api/               future FastAPI service
-report/figures/    figures for the report
-docker-compose.yml MLflow tracking server (+ future api service)
-requirements.txt   pinned Python dependencies
+src/month_analysis.py per-month calls/rate, random-vs-time split, missing contact per time decile
+api/main.py        FastAPI service (/health, /model-info, /predict, /explain)
+api/schemas.py     request/response schemas (16 raw features, allowed category values)
+api/Dockerfile     python:3.13-slim + the same requirements.txt + src/ + api/
+examples/          4 real test-set clients as JSON (POST their "client" object)
+tests/test_api.py  pytest + FastAPI TestClient
+scripts/demo.ps1   PowerShell 5.1 demo of the running API
+scripts/time_explain.py  /explain timing (100 calls per model)
+scripts/make_examples.py regenerates examples/ from data\test.csv
+report/figures/    figures and tables for the report
+docker-compose.yml mlflow + api services
+requirements.txt   pinned Python dependencies (also used by the api image)
+requirements-dev.txt  + pytest, httpx (tests only)
 ```
 
 ## Prerequisites
@@ -114,7 +122,7 @@ Open the UI at http://localhost:5000.
 - Image: `ghcr.io/mlflow/mlflow:v3.18.1`. It **must** match `mlflow==3.18.1` in `requirements.txt`.
 - Backend store: SQLite at `/mlflow/mlflow.db`. Artifacts are stored in `/mlflow/artifacts` and **proxied by the server** (`mlflow-artifacts:/` URIs), so clients only need HTTP access to port 5000. This works from the laptop and from other containers.
 - Data is kept in the named volume `x1-bank-leakage_mlflow_data`.
-- `--allowed-hosts` accepts `localhost`, `127.0.0.1` and `mlflow` (the service name used by the future api container). Other Host headers get HTTP 403.
+- `--allowed-hosts` accepts `localhost`, `127.0.0.1` and `mlflow` (the service name used by the api container). Other Host headers get HTTP 403.
 
 Useful commands:
 
@@ -181,7 +189,7 @@ proba = model.predict_proba(X)[:, 1]
 Notes:
 
 - **Saving format:** MLflow 3.x saves sklearn models with **skops**, not pickle. The few sklearn types skops doesn't trust by default are listed in `SKOPS_TRUSTED_TYPES` in `train.py` and stored in the model's MLmodel file, so loading needs no extra arguments. `skops` is pinned in `requirements.txt`.
-- **Input contract: always call `prepare_X(df)`** (`src\features.py`). Training, `verify_models.py`, the explanation scripts and the future API all use it, and no other code casts model inputs. It casts:
+- **Input contract: always call `prepare_X(df)`** (`src\features.py`). Training, `verify_models.py`, the explanation scripts and the API all use it, and no other code casts model inputs. It casts:
   - categorical columns to the pandas string dtype. **Missing stays missing:** NaN and `None` become NaN (`isna()` is True), never the text `"nan"`. A categorical column that is entirely missing (for example one API row with `null`) would otherwise arrive as float64 and fail to encode.
   - numeric columns to float64. int64 can't hold NaN, and sklearn's partial dependence refuses integer columns. The model converts to float64 internally anyway, so predictions are unchanged: this was checked bit for bit, and the models were re-registered so their signature says `double`.
 
@@ -204,7 +212,8 @@ It takes about 2 minutes on a laptop CPU. Both models are loaded **by alias** (`
   - sklearn refuses ICE for categorical features, so categoricals use `explain_utils.ice_curves`: PDP bars per category over all test rows, plus ICE lines for 300 rows with their mean. "missing" is shown as its own category.
   - `{A,B}_pdp_ice_summary.csv` gives the PD and the ICE spread (p10/p90/std over all test rows) at key points.
 - **Comparison** (in B's run, `explanations/comparison/`): `comparison_A_vs_B.csv` / `.md` (AUC [CI] and the top-10 permutation ranking, mean ± std) and `comparison_permutation_importance.png` (A and B side by side on a shared x axis).
-- `src\explain_utils.py` has `ice_for_instance(model, row_df, feature, grid)`, which returns the grid and P(y=1) along it for one instance. The `/explain` endpoint will reuse it.
+- `src\explain_utils.py` has `ice_for_instance(model, row_df, feature, grid)`, which returns the grid and P(y=1) along it for one instance. The `/explain` endpoint uses it.
+- `explanations/grids/ice_grids.json` (in each model's run) holds the numeric ICE grids used in these plots. The API loads it, because the API image contains no data.
 
 > sklearn note: `PartialDependenceDisplay.from_estimator(custom_values=...)` must be keyed by column **position**. With a feature-name key the custom grid is silently ignored, and sklearn falls back to its default 5–95 % grid. The script uses positions and checks that the plotted grid is the requested one.
 
@@ -216,7 +225,87 @@ python src\month_analysis.py
 
 - Number of calls and subscription rate per month on the full dataset: `month_calls_and_rate.csv` / `.png`.
 - Rows are in time order (`row_id`). B's pipeline is trained on the first 80 % and tested on the last 20 %, and the AUC is compared with the random stratified split. The same is done for B without `month` and `day_of_week`. Outputs: `time_split_check.csv` / `.png`.
+- Share of missing `contact` and the subscription rate per time decile of `row_id`: `contact_missing_by_decile.csv` / `.png`. Missing `contact` is concentrated in the earliest 30 % of calls.
 - Logged as the unregistered MLflow run **`time_split_check`** (artifacts under `month_analysis/`).
+
+## Inference service: /predict and /explain
+
+### Start the stack
+
+```powershell
+docker compose up -d --build
+docker compose ps
+docker compose logs api
+```
+
+- `mlflow` starts first. The `api` waits until MLflow's `/health` check passes (`depends_on: condition: service_healthy`).
+- At startup the api loads **both models by alias** from `http://mlflow:5000` (`champion` = B, `leaky` = A). For each it also loads the version, test AUC, permutation-importance CSV and ICE grids from the model's run. If MLflow isn't reachable it retries for up to 60 s (`MLFLOW_STARTUP_TIMEOUT`) and logs each attempt.
+- The logs should show `Loaded champion v… / Loaded leaky v… from http://mlflow:5000`.
+- The image (`api/Dockerfile`) is `python:3.13-slim` with the **same `requirements.txt`**, plus `src/` and `api/`, so the skops-saved models load with the same Python, scikit-learn and skops versions. The build context is the repo root (`.dockerignore` keeps `.venv`, `data` and friends out).
+- **Swagger UI: http://localhost:8000/docs**
+
+### Endpoints
+
+| method | path | what it returns |
+|---|---|---|
+| GET | `/health` | status, MLflow URI, loaded model versions |
+| GET | `/model-info` | per alias: version, run_id, test AUC [CI], features, ICE features, top-10 permutation importance |
+| POST | `/predict?model=champion\|leaky` | probability, model alias and version (default `champion`) |
+| POST | `/explain?model=champion\|leaky` | the prediction, plus ICE curves for this client, the model's global top-5 importance, `computation_time_ms` and `total_time_ms` |
+
+- **Request body:** the 16 raw features. Numeric fields are required. Categorical fields are optional: `null` or omitted means missing ("unknown"), and their allowed values are validated (month names, job values, …). At startup the allowed values are checked against the models' encoders.
+- **`duration`:** required for `model=leaky`, ignored for `champion`.
+- **Unknown fields** are rejected (422).
+- **ICE features:**
+  - `leaky`: duration, pdays, month, plus the model's next top-2 by permutation importance (contact, day_of_week).
+  - `champion`: pdays, month, contact, day_of_week.
+- **What each ICE curve contains:** `grid`, `probability`, the client's own value (`client_value`, `client_index`, `client_probability`) and `kind`. A missing categorical shows as `"missing"`. The client's own numeric value is inserted into the grid, so `client_probability` equals the prediction exactly; the tests check this.
+- **Timing:** `computation_time_ms` covers only the ICE computation. `total_time_ms` covers the whole endpoint (input prep, prediction, explanation, response).
+- **Shared code:** input preparation and ICE reuse `src\features.prepare_X` and `src\explain_utils.ice_for_instance`.
+
+Example request from PowerShell 5.1. The example files wrap the client in a `client` object, together with a description and the true label; post only `client`:
+
+```powershell
+$body = (Get-Content -Raw examples\short_call_no.json | ConvertFrom-Json).client | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "http://localhost:8000/predict?model=champion" -ContentType "application/json" -Body $body
+```
+
+In Swagger, paste the `client` object of an example into the request body.
+
+### Demo (Windows PowerShell 5.1)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
+```
+
+It calls `/health` and `/model-info`, then `/explain` on the short-call and long-call examples with both models. It prints the probability, the ICE features ranked by how far this client's probability can move along them, and `computation_time_ms`. `-ExecutionPolicy Bypass` applies only to this one run.
+
+### Tests
+
+The tests run in-process with FastAPI's TestClient and need the MLflow server (`docker compose up -d mlflow`):
+
+```powershell
+pip install -r requirements-dev.txt
+python -m pytest -v
+```
+
+They cover:
+- `/health` and `/model-info`
+- `/predict` equals the registered pipeline's prediction for each example and both models
+- the `/explain` ICE sanity check: on every curve, the value at the client's own feature value equals the `/predict` probability
+- a 422 for a bad month, an unknown field, or `model=leaky` without duration
+- `champion` ignores `duration`
+- missing categoricals are accepted
+
+### Timing
+
+With the stack running:
+
+```powershell
+python scripts\time_explain.py
+```
+
+It makes 100 `/explain` calls per model against the Docker API, saves `report\figures\explain_timing.csv` (mean/p50/p95/max of computation, total and client round-trip time) plus `explain_timing_raw.csv`, and logs both to each model's run (`explanations/timing/`).
 
 ## Re-run everything from scratch
 
@@ -232,6 +321,11 @@ python src\train.py
 python src\verify_models.py
 python src\explain_global.py
 python src\month_analysis.py
+docker compose up -d --build
+pip install -r requirements-dev.txt
+python -m pytest -v
+python scripts\time_explain.py
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
 ```
 
-Each run of `train.py` creates new model versions, and `month_analysis.py` creates a new `time_split_check` run. Run `explain_global.py` after `train.py`, so the explanations are attached to the newest versions.
+Each run of `train.py` creates new model versions, and `month_analysis.py` creates a new `time_split_check` run. Run `explain_global.py` after `train.py`, so the explanations are attached to the newest versions. The api reads the importance CSV and ICE grids from those runs. After retraining, run `explain_global.py`, then restart the api (`docker compose restart api`) so it picks up the new versions.

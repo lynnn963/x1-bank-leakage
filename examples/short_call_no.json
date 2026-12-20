@@ -1,0 +1,23 @@
+{
+  "description": "Short call (< 90 s), did not subscribe",
+  "row_id": 29816,
+  "y_true": 0,
+  "client": {
+    "age": 34,
+    "job": "services",
+    "marital": "single",
+    "education": "secondary",
+    "default": "no",
+    "balance": 1921,
+    "housing": "yes",
+    "loan": "no",
+    "contact": "cellular",
+    "day_of_week": 4,
+    "month": "feb",
+    "duration": 61,
+    "campaign": 1,
+    "pdays": -1,
+    "previous": 0,
+    "poutcome": null
+  }
+}

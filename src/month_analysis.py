@@ -59,6 +59,36 @@ def month_figure(t: pd.DataFrame, overall_rate: float):
     return fig
 
 
+def decile_table(df_time: pd.DataFrame) -> pd.DataFrame:
+    """Per time decile (10 equal-size blocks of row_id): share of missing contact,
+    subscription rate, and the dominant months."""
+    d = df_time.assign(decile=pd.qcut(df_time[ROW_ID], 10, labels=range(1, 11)).astype(int))
+    t = d.groupby("decile").agg(
+        row_id_from=(ROW_ID, "min"), row_id_to=(ROW_ID, "max"), n=(ROW_ID, "size"),
+        contact_missing_share=("contact", lambda s: s.isna().mean()),
+        subscription_rate=(TARGET, "mean"),
+        top_months=("month", lambda s: ",".join(s.value_counts().index[:3])),
+    ).reset_index()
+    return t
+
+
+def decile_figure(t: pd.DataFrame):
+    fig, ax = plt.subplots(figsize=(10, 4.5))
+    x = t["decile"]
+    ax.bar(x - 0.2, t["contact_missing_share"], 0.4, color="tab:grey", label="share of missing contact")
+    ax.bar(x + 0.2, t["subscription_rate"], 0.4, color="tab:red", label="subscription rate")
+    ax.set_xticks(x, [f"D{i}" for i in x])
+    ax.set_xlabel("Time decile (by row_id: D1 = earliest 10% of calls, D10 = latest)")
+    ax.set_ylabel("Share")
+    ax.set_ylim(0, 1)
+    ax.axvline(8.5, color="black", linestyle="--", linewidth=1)
+    ax.text(8.55, 0.95, "time-split test (last 20%)", va="top", fontsize=9)
+    ax.legend(loc="upper left")
+    ax.set_title("Missing contact and subscription rate over time")
+    fig.tight_layout()
+    return fig
+
+
 def fit_auc(features, train, test):
     pipe = make_pipeline(features).fit(prepare_X(train, features), train[TARGET])
     p = pipe.predict_proba(prepare_X(test, features))[:, 1]
@@ -130,6 +160,14 @@ def main():
     time_split_figure(df_time, cut_row_id, res).savefig(fig_t_path, dpi=150, bbox_inches="tight")
     plt.close("all")
 
+    # 3. missing contact and subscription rate per time decile
+    dt = decile_table(df_time)
+    dt_path = FIGURES_DIR / "contact_missing_by_decile.csv"
+    dt.to_csv(dt_path, index=False)
+    fig_d_path = FIGURES_DIR / "contact_missing_by_decile.png"
+    decile_figure(dt).savefig(fig_d_path, dpi=150, bbox_inches="tight")
+    plt.close("all")
+
     months_in_test = test_t["month"].value_counts().reindex(MONTH_ORDER).dropna().astype(int)
     split_info = {
         "random_train_pos_rate": train_r[TARGET].mean(), "random_test_pos_rate": test_r[TARGET].mean(),
@@ -157,8 +195,10 @@ def main():
                       "time_ci_high", "auc_drop_random_to_time"):
                 mlflow.log_metric(f"{key}_{k}", r[k])
         mlflow.log_metrics(split_info)
-        for p in (mt_path, fig_m_path, res_path, fig_t_path):
+        for p in (mt_path, fig_m_path, res_path, fig_t_path, dt_path, fig_d_path):
             mlflow.log_artifact(str(p), artifact_path="month_analysis")
+        mlflow.log_metrics({f"contact_missing_share_D{r.decile}": r.contact_missing_share
+                            for r in dt.itertuples()})
         run_id = run.info.run_id
 
     pd.set_option("display.float_format", "{:.4f}".format)
@@ -170,6 +210,8 @@ def main():
     print("Months in the time-ordered test set:", {m: int(n) for m, n in months_in_test.items()})
     print("Positive rates:", {k: round(float(v), 4) for k, v in split_info.items()})
     print(res.to_string(index=False))
+    print("\nMissing contact and subscription rate per time decile:")
+    print(dt.to_string(index=False))
     print(f"\ntime_split_check run_id = {run_id}")
     print(f"Saved {mt_path.name}, {fig_m_path.name}, {res_path.name}, {fig_t_path.name} in {FIGURES_DIR}")
 

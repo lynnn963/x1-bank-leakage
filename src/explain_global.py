@@ -37,6 +37,7 @@ MODEL_LABEL = {"A": "A (all 16 features, with duration)", "B": "B (15 features, 
 ART_PERM = "explanations/permutation_importance"
 ART_PDP = "explanations/pdp_ice"
 ART_CMP = "explanations/comparison"
+ART_GRIDS = "explanations/grids"  # read by the API
 # Points at which the PDP/ICE shape is summarised (numeric features not listed: 10/50/90th pct)
 SUMMARY_POINTS = {"duration": [100, 600, 1200], "pdays": [-1, 30, 90, 180, 365, 400, 500]}
 
@@ -232,6 +233,12 @@ def main():
             print(f"  logged {ART_PDP}/{tag}_pdp_ice_{f}.png")
         summary = pd.DataFrame(summary)
         save_and_log(client, run_id, summary, f"{tag}_pdp_ice_summary.csv", ART_PDP)
+
+        # ICE grids of every numeric feature, so the API (which has no data) uses the
+        # same grids as these plots. Categorical grids come from the model's encoder.
+        grids = {f: [float(v) for v in numeric_grid(X[f], f)]
+                 for f in feats if f not in CATEGORICAL_FEATURES}
+        client.log_dict(run_id, {"source": "test set", "grids": grids}, f"{ART_GRIDS}/ice_grids.json")
 
         client.set_tag(run_id, "explanations", "permutation_importance,pdp_ice")
         client.set_tag(run_id, "explanations_settings",

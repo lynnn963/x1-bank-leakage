@@ -1,0 +1,23 @@
+{
+  "description": "Previous campaign succeeded (poutcome = success)",
+  "row_id": 43965,
+  "y_true": 1,
+  "client": {
+    "age": 64,
+    "job": "retired",
+    "marital": "divorced",
+    "education": "primary",
+    "default": "no",
+    "balance": 109,
+    "housing": "no",
+    "loan": "no",
+    "contact": "cellular",
+    "day_of_week": 23,
+    "month": "jun",
+    "duration": 706,
+    "campaign": 1,
+    "pdays": 225,
+    "previous": 2,
+    "poutcome": "success"
+  }
+}

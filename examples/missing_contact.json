@@ -1,0 +1,23 @@
+{
+  "description": "Contact channel missing (unknown)",
+  "row_id": 1392,
+  "y_true": 0,
+  "client": {
+    "age": 40,
+    "job": "blue-collar",
+    "marital": "married",
+    "education": "primary",
+    "default": "no",
+    "balance": 640,
+    "housing": "yes",
+    "loan": "yes",
+    "contact": null,
+    "day_of_week": 8,
+    "month": "may",
+    "duration": 347,
+    "campaign": 2,
+    "pdays": -1,
+    "previous": 0,
+    "poutcome": null
+  }
+}
