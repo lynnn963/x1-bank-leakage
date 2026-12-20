@@ -1,3 +1,6 @@
+# Project name -> volume x1-bank-leakage_mlflow_data. A second checkout on the same machine
+# must set another name (e.g. $env:COMPOSE_PROJECT_NAME = "x1-fresh"), otherwise it shares
+# this volume, and `docker compose down -v` there would delete these runs.
 name: x1-bank-leakage
 
 services:
@@ -35,7 +38,8 @@ services:
     build:
       context: .
       dockerfile: api/Dockerfile
-    image: x1-bank-leakage-api
+    # no fixed image name: Compose names it <project>-api (x1-bank-leakage-api by default),
+    # so a second checkout run with another COMPOSE_PROJECT_NAME does not overwrite it
     container_name: api
     environment:
       MLFLOW_TRACKING_URI: http://mlflow:5000

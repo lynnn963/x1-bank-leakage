@@ -10,6 +10,58 @@ after the call. Everything is tracked in MLflow and served by a FastAPI service 
 > (permutation importance, PDP/ICE), A-vs-B comparison, month/time analysis, and the
 > inference service (`/predict`, `/explain`) in Docker, with tests and a demo script.
 
+## Quick start
+
+**Prerequisites:** Windows 10/11 with PowerShell 5.1+, Python 3.13 (`py -0p` must list
+`-V:3.13`), Docker Desktop running (WSL 2 engine, Compose v2), Git, internet access
+(PyPI, UCI, Docker Hub, ghcr.io). Ports 5000 and 8000 must be free.
+
+From the project folder, run one command:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\run_all.ps1
+```
+
+It does everything in order and stops at the first error, printing `FAILED at step N`:
+
+1. checks Docker, creates `.venv` with `py -3.13` if missing, installs `requirements-dev.txt`
+2. `docker compose up -d mlflow` and waits for `/health`
+3. download data, split, train, verify models, global explanations, month analysis
+4. `docker compose up -d --build api` and waits for `/health`
+5. pytest, `/explain` timing, `scripts\demo.ps1`
+6. a summary (`scripts\summary.py`): AUCs, top-5 permutation ranking, registered versions, aliases, time-split AUCs, total run time
+
+**Expected run time** on a laptop CPU: about **18 min** from a fresh clone (measured: 18:15).
+About 7 min of that is creating the venv and installing packages, and about 4 min is the
+first build of the api image. Both are much faster on later runs (venv reused, Docker layer
+cache), so a re-run takes about 8–10 min. Data download and the image build need the network.
+
+**Expected numbers** (seed 42, identical on every run):
+
+| | model A `@leaky` (with duration) | model B `@champion` (no duration) |
+|---|---|---|
+| test AUC [95 % CI] | **0.9334** [0.9265, 0.9394] | **0.8041** [0.7879, 0.8198] |
+| test AP | 0.6367 | 0.4629 |
+| permutation top-5 | duration, month, contact, day_of_week, poutcome | month, contact, day_of_week, poutcome, age |
+
+Time-ordered check (B, last 20 % of calls as the test set): AUC 0.8041 random → **0.6717** time split;
+without `month`/`day_of_week` 0.7652 → **0.7016**. Tests: **24 passed**.
+
+Notes:
+- Every run registers **new versions** of `bank_term_deposit` and moves the `leaky`/`champion`
+  aliases to them. Older runs and versions are kept.
+- To print the summary again at any time: `.venv\Scripts\python.exe scripts\summary.py`.
+- **Second checkout on the same machine** (e.g. a test clone): the Compose project name
+  `x1-bank-leakage` names the MLflow volume, so set another name in that checkout's terminal
+  first, otherwise it shares (and `docker compose down -v` there would delete) this volume.
+  Stop the first stack too (`docker compose down`, without `-v`), because the ports and the
+  container names `mlflow`/`api` are fixed:
+
+  ```powershell
+  $env:COMPOSE_PROJECT_NAME = "x1-fresh"
+  powershell -ExecutionPolicy Bypass -File scripts\run_all.ps1
+  ```
+
 ## Dataset
 
 - UCI Bank Marketing, **bank-full** (UCI id 222, `fetch_ucirepo(id=222)`).
@@ -38,6 +90,8 @@ api/schemas.py     request/response schemas (16 raw features, allowed category v
 api/Dockerfile     python:3.13-slim + the same requirements.txt + src/ + api/
 examples/          4 real test-set clients as JSON (POST their "client" object)
 tests/test_api.py  pytest + FastAPI TestClient
+scripts/run_all.ps1  the whole pipeline from zero, one command (see Quick start)
+scripts/summary.py AUCs, top-5, versions, aliases, time-split AUCs from MLflow (--json out.json)
 scripts/demo.ps1   PowerShell 5.1 demo of the running API
 scripts/time_explain.py  /explain timing (100 calls per model)
 scripts/make_examples.py regenerates examples/ from data\test.csv
@@ -308,6 +362,9 @@ python scripts\time_explain.py
 It makes 100 `/explain` calls per model against the Docker API, saves `report\figures\explain_timing.csv` (mean/p50/p95/max of computation, total and client round-trip time) plus `explain_timing_raw.csv`, and logs both to each model's run (`explanations/timing/`).
 
 ## Re-run everything from scratch
+
+The simplest way is `powershell -ExecutionPolicy Bypass -File scripts\run_all.ps1` (see Quick start).
+The same steps by hand:
 
 ```powershell
 py -3.13 -m venv .venv
